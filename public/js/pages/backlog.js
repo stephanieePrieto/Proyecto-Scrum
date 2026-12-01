@@ -15,7 +15,7 @@
  */
 import { escaparHtml, pluralizar } from '../core/utils.js';
 import { montarBarraSuperior } from '../core/layout.js';
-import { obtenerTokenCsrf } from '../core/seguridad.js';
+import { api } from '../core/api.js';
 import { cargarPermisos, escucharCambiosDeRol, tienePermiso } from '../core/permisos-ui.js';
 
 montarBarraSuperior();
@@ -69,21 +69,16 @@ const ID_CAMPO = { titulo: 'f-titulo', como: 'f-como', quiero: 'f-quiero', para:
  * y toda petición que modifica datos debe repetir el token CSRF en la cabecera X-CSRF-Token.
  */
 async function llamar(ruta, { metodo = 'GET', cuerpo } = {}) {
-  const cabeceras = { 'Content-Type': 'application/json' };
-  if (!['GET', 'HEAD', 'OPTIONS'].includes(metodo.toUpperCase())) cabeceras['X-CSRF-Token'] = obtenerTokenCsrf();
-
-  let respuesta;
+  // Se delega en core/api.js para compartir el manejo de sesión: informa la interacción humana
+  // (X-Interaccion-Segundos), renueva el token de acceso vencido, envía el CSRF y lleva al login
+  // solo cuando la sesión de verdad terminó.
   try {
-    respuesta = await fetch(`/api${ruta}`, {
-      method: metodo, credentials: 'same-origin', headers: cabeceras, body: cuerpo ? JSON.stringify(cuerpo) : undefined,
-    });
-  } catch {
-    return { ok: false, estado: 0, sinConexion: true, datos: {} };
+    const datos = await api(ruta, { metodo, cuerpo });
+    return { ok: true, estado: 200, sinConexion: false, datos: datos ?? {} };
+  } catch (error) {
+    if (!Number.isInteger(error?.estado)) return { ok: false, estado: 0, sinConexion: true, datos: {} };
+    return { ok: false, estado: error.estado, sinConexion: false, datos: error.cuerpo ?? {} };
   }
-  let datos = {};
-  try { datos = await respuesta.json(); } catch { /* respuesta sin JSON */ }
-  if (respuesta.status === 401) { location.href = '/pages/login.html'; }   // Sesión vencida o sin iniciar
-  return { ok: respuesta.ok, estado: respuesta.status, sinConexion: false, datos };
 }
 
 /** Mostrar un aviso general. Los de éxito desaparecen solos. */
@@ -1006,6 +1001,7 @@ $('lista-epicas').addEventListener('click', (evento) => {
   if (!epica) return;
   ctx.epicaEditando = epica.id;
   $('nombre-epica').value = epica.nombre;
+  $('descripcion-epica').value = epica.descripcion ?? '';
   $('color-epica').value = colorSeguro(epica.color);
   $('titulo-form-epica').textContent = 'Editar épica';
   $('guardar-epica').textContent = 'Guardar cambios';
@@ -1077,11 +1073,16 @@ formEpica.addEventListener('submit', async (evento) => {
     $('error-epica').textContent = 'Escribe un nombre de 1 a 80 caracteres.';
     return;
   }
+  const descripcion = $('descripcion-epica').value.trim();
+  if (!descripcion || descripcion.length > 2000) {
+    $('error-epica').textContent = 'Escribe una descripción de 1 a 2000 caracteres.';
+    return;
+  }
   ctx.guardando = true;
   $('guardar-epica').disabled = true;
   const id = ctx.epicaEditando;
   const r = await llamar(`/epicas/proyecto/${ctx.proyectoId}${id ? `/${id}` : ''}`, {
-    metodo: id ? 'PUT' : 'POST', cuerpo: { nombre, color: $('color-epica').value },
+    metodo: id ? 'PUT' : 'POST', cuerpo: { nombre, descripcion, color: $('color-epica').value },
   });
   ctx.guardando = false;
   $('guardar-epica').disabled = false;

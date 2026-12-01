@@ -25,7 +25,9 @@ export const noEncontrado = (req, res, next) => {
  * Middleware global para el manejo de errores no controlados (500 / 503).
  */
 export const manejoErrores = (err, req, res, next) => {
-  console.error('Error no controlado:', err);
+  // Los errores operativos 4xx (sesión cerrada, validaciones, permisos) son respuestas esperadas: no se registran como fallos
+  const codigoHttp = [err.statusCode, err.status].find(Number.isInteger) ?? 500;
+  if (!err.isOperational || codigoHttp >= 500) console.error('Error no controlado:', err);
 
   // Detección de caída de base de datos primaria
   if (err.esCaidaBD || esErrorCaidaBD(err)) {

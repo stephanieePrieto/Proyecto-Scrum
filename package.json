@@ -9,6 +9,7 @@
     "dev": "node --watch src/server.js",
     "test": "node --experimental-vm-modules node_modules/jest/bin/jest.js --coverage",
     "test:ci": "node --experimental-vm-modules node_modules/jest/bin/jest.js --coverage --ci",
+    "db:setup": "node scripts/instalar-base-datos.mjs",
     "backup:crear": "node scripts/respaldo-cli.js crear",
     "backup:listar": "node scripts/respaldo-cli.js listar",
     "backup:limpiar": "node scripts/respaldo-cli.js limpiar",

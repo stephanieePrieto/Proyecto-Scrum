@@ -139,9 +139,30 @@ openssl req -x509 -newkey rsa:2048 \
 
 > El detalle completo (versión Windows con PowerShell y pgAdmin, orden de
 > reversión y verificación) está en `docs/ejecucion-base-de-datos.md`.
-> Abajo va el resumen en Linux/macOS con `psql`. Los scripts se ejecutan
-> como superusuario (`postgres`) con `-v ON_ERROR_STOP=1` para que se detenga
-> al primer error.
+
+**La forma rápida: un solo comando.** El script
+`scripts/instalar-base-datos.mjs` (`npm run db:setup`) crea los roles y la
+base si no existen, ejecuta `schema.sql`, las 22 migraciones, los seeds y
+los permisos en el orden verificado, pone la contraseña del rol de la
+aplicación y comprueba al final que la instalación quedó completa (56
+tablas, curso con 5 lecciones y 16 quizzes) y que el rol puede conectarse.
+Al final muestra la línea `DATABASE_URL` para el `.env`:
+
+```bash
+# La contraseña del superusuario va en PGPASSWORD (o en .pgpass)
+export PGPASSWORD=TU_CLAVE_POSTGRES
+npm run db:setup
+# Con otro nombre de base, sin seeds, o con una clave propia para el rol:
+npm run db:setup -- --db scrum --sin-seeds --clave-app TU_CLAVE_APP
+npm run db:setup -- --ayuda
+```
+
+El script se puede volver a correr sin problema: si los roles y la base ya
+existen, los reutiliza.
+
+**Si prefieres hacerlo a mano**, abajo va el resumen en Linux/macOS con
+`psql`. Los scripts se ejecutan como superusuario (`postgres`) con
+`-v ON_ERROR_STOP=1` para que se detenga al primer error.
 
 **5.1. Crear los roles y la base.** Los roles deben existir **antes** de
 `schema.sql`, porque ese archivo ya les concede permisos:

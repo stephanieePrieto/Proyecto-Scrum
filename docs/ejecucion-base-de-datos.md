@@ -10,6 +10,13 @@ Guía para crear la base desde cero en Windows, con PowerShell o con la consola 
 > `permisos_2fa.sql` fallaba en la línea 31 (`ALTER FUNCTION IF EXISTS ...
 OWNER TO` no es sintaxis válida en PostgreSQL; se quitó el `IF EXISTS`).
 > El resumen de estos pasos, para Linux/macOS, está en el `README.md`.
+>
+> **Forma rápida:** todo lo de abajo lo hace un solo comando,
+> `npm run db:setup` (script `scripts/instalar-base-datos.mjs`): crea los
+> roles y la base si no existen, corre el schema, las 22 migraciones, los
+> seeds y los permisos en el orden verificado, y comprueba al final que la
+> instalación quedó completa. Sirve en Windows y en Linux. Este documento
+> queda como referencia del orden exacto y de cómo hacerlo a mano.
 
 ---
 

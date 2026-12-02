@@ -1,8 +1,13 @@
 # API de Autenticación en Dos Pasos (2FA)
 
-**Versión:** 1.0  
-**Autor:** Citlaly Morales Viveros  
-**Fecha:** 2024
+**Versión:** 1.1
+**Autor:** Citlaly Morales Viveros
+**Fecha:** 2026-12
+
+> Los endpoints de configuración viven bajo `/api/usuarios/2fa` y los de
+> verificación durante el inicio de sesión bajo `/api/auth/2fa`. La
+> recuperación del acceso 2FA vive bajo `/api/recuperacion` (ver
+> [Recuperación de 2FA](#recuperación-de-2fa)).
 
 Este documento describe los endpoints de la API para la funcionalidad de autenticación en dos pasos (2FA) de ScrumFlow.
 
@@ -49,7 +54,7 @@ Este documento describe los endpoints de la API para la funcionalidad de autenti
       "nombre": "Usuario",
       "correo": "usuario@example.com"
     },
-    "requiere2fa": false
+    "avisoPendiente": false
   }
   ```
 
@@ -62,12 +67,16 @@ Este documento describe los endpoints de la API para la funcionalidad de autenti
     "mensaje": "Se requiere verificación en dos pasos",
     "requiere2fa": true,
     "metodos": ["totp", "correo"],
-    "tokenTemporal": "...",
-    "tokenTemporalExpiraEn": "2024-12-01T14:30:00Z"
+    "usuario": {
+      "id": 1,
+      "nombre": "Usuario",
+      "correo": "usuario@example.com"
+    }
   }
   ```
 
-  _Cookies:_ `token2faTemporal` (token temporal, no es sesión válida)
+  _Cookies:_ `token2faTemporal` (token temporal, no es sesión válida). El
+  token temporal no va en el cuerpo de la respuesta: viaja solo en la cookie.
 
 - **401 Unauthorized:**
 
@@ -90,7 +99,7 @@ Este documento describe los endpoints de la API para la funcionalidad de autenti
 
 ### Obtener estado de 2FA
 
-**Endpoint:** `GET /api/2fa/estado`
+**Endpoint:** `GET /api/usuarios/2fa/estado`
 
 **Autenticación:** Requiere token de acceso válido (cookie `accessToken`)
 
@@ -121,7 +130,7 @@ Este documento describe los endpoints de la API para la funcionalidad de autenti
 
 ### Iniciar configuración de TOTP
 
-**Endpoint:** `POST /api/2fa/totp/iniciar`
+**Endpoint:** `POST /api/usuarios/2fa/totp/iniciar`
 
 **Autenticación:** Requiere token de acceso válido
 
@@ -152,7 +161,7 @@ Este documento describe los endpoints de la API para la funcionalidad de autenti
 
 ### Confirmar configuración de TOTP
 
-**Endpoint:** `POST /api/2fa/totp/confirmar`
+**Endpoint:** `POST /api/usuarios/2fa/totp/confirmar`
 
 **Autenticación:** Requiere token de acceso válido
 
@@ -196,7 +205,7 @@ Este documento describe los endpoints de la API para la funcionalidad de autenti
 
 ### Desactivar TOTP
 
-**Endpoint:** `POST /api/2fa/totp/desactivar`
+**Endpoint:** `POST /api/usuarios/2fa/totp/desactivar`
 
 **Autenticación:** Requiere token de acceso válido
 
@@ -240,7 +249,7 @@ Este documento describe los endpoints de la API para la funcionalidad de autenti
 
 ### Activar 2FA por correo
 
-**Endpoint:** `POST /api/2fa/correo/activar`
+**Endpoint:** `POST /api/usuarios/2fa/correo/activar`
 
 **Autenticación:** Requiere token de acceso válido
 
@@ -258,9 +267,38 @@ Este documento describe los endpoints de la API para la funcionalidad de autenti
 
 ---
 
+### Confirmar activación de 2FA por correo
+
+**Endpoint:** `POST /api/usuarios/2fa/correo/confirmar`
+
+**Autenticación:** Requiere token de acceso válido
+
+**Request Body:**
+
+```json
+{
+  "codigo": "123456"
+}
+```
+
+**Descripción:** Confirma el código enviado al correo al activar el método. Sin esta confirmación, el método por correo no queda activo.
+
+**Responses:**
+
+- **200 OK:** el resultado de la confirmación (método activado).
+- **400 Bad Request:**
+
+  ```json
+  {
+    "mensaje": "Código es obligatorio."
+  }
+  ```
+
+---
+
 ### Desactivar 2FA por correo
 
-**Endpoint:** `POST /api/2fa/correo/desactivar`
+**Endpoint:** `POST /api/usuarios/2fa/correo/desactivar`
 
 **Autenticación:** Requiere token de acceso válido
 
@@ -302,8 +340,8 @@ Este documento describe los endpoints de la API para la funcionalidad de autenti
 
 ### Activar/Desactivar 2FA global
 
-**Endpoint:** `POST /api/2fa/habilitar`  
-**Endpoint:** `POST /api/2fa/deshabilitar`
+**Endpoint:** `POST /api/usuarios/2fa/habilitar`  
+**Endpoint:** `POST /api/usuarios/2fa/deshabilitar`
 
 **Autenticación:** Requiere token de acceso válido
 
@@ -339,9 +377,9 @@ Este documento describe los endpoints de la API para la funcionalidad de autenti
 
 ## Verificación de 2FA
 
-### Verificar código TOTP
+### Verificar código (TOTP o código de respaldo)
 
-**Endpoint:** `POST /api/2fa/verificar/totp`
+**Endpoint:** `POST /api/auth/2fa/verificar`
 
 **Autenticación:** Requiere token temporal (cookie `token2faTemporal`)
 
@@ -349,11 +387,12 @@ Este documento describe los endpoints de la API para la funcionalidad de autenti
 
 ```json
 {
-  "codigo": "123456"
+  "codigo": "123456",
+  "metodo": "totp"
 }
 ```
 
-**Descripción:** Verifica un código generado por la app autenticadora.
+**Descripción:** Verifica el código según el método: `"totp"` para el código de la app autenticadora o `"respaldo"` para un código de respaldo. Con `"metodo": "correo"` este endpoint no verifica: solo reenvía el código al correo (responde 200 con "Código enviado a tu correo electrónico. Verifica tu bandeja de entrada."); para verificar por correo usa `POST /api/auth/2fa/verificar-correo`.
 
 **Responses:**
 
@@ -361,16 +400,33 @@ Este documento describe los endpoints de la API para la funcionalidad de autenti
 
   ```json
   {
-    "mensaje": "Verificación exitosa",
+    "mensaje": "Verificación exitosa. Inicio de sesión completado.",
     "usuario": {
       "id": 1,
       "nombre": "Usuario",
       "correo": "usuario@example.com"
-    }
+    },
+    "avisoPendiente": false
   }
   ```
 
-  _Cookies:_ `accessToken`, `refreshToken` (sesión completa)
+  _Cookies:_ `accessToken`, `refreshToken` (sesión completa); la cookie `token2faTemporal` se limpia.
+
+- **400 Bad Request:**
+
+  ```json
+  {
+    "mensaje": "Código y método son obligatorios."
+  }
+  ```
+
+  O, con un método desconocido:
+
+  ```json
+  {
+    "mensaje": "Método de verificación no válido."
+  }
+  ```
 
 - **401 Unauthorized:**
 
@@ -391,7 +447,7 @@ Este documento describe los endpoints de la API para la funcionalidad de autenti
 
 ### Solicitar código por correo
 
-**Endpoint:** `POST /api/2fa/solicitar/correo`
+**Endpoint:** `POST /api/auth/2fa/solicitar-correo`
 
 **Autenticación:** Requiere token temporal (cookie `token2faTemporal`)
 
@@ -426,7 +482,7 @@ Este documento describe los endpoints de la API para la funcionalidad de autenti
 
 ### Verificar código de correo
 
-**Endpoint:** `POST /api/2fa/verificar/correo`
+**Endpoint:** `POST /api/auth/2fa/verificar-correo`
 
 **Autenticación:** Requiere token temporal (cookie `token2faTemporal`)
 
@@ -446,16 +502,17 @@ Este documento describe los endpoints de la API para la funcionalidad de autenti
 
   ```json
   {
-    "mensaje": "Verificación exitosa",
+    "mensaje": "Verificación exitosa. Inicio de sesión completado.",
     "usuario": {
       "id": 1,
       "nombre": "Usuario",
       "correo": "usuario@example.com"
-    }
+    },
+    "avisoPendiente": false
   }
   ```
 
-  _Cookies:_ `accessToken`, `refreshToken` (sesión completa)
+  _Cookies:_ `accessToken`, `refreshToken` (sesión completa); la cookie `token2faTemporal` se limpia.
 
 - **401 Unauthorized:**
 
@@ -476,52 +533,11 @@ Este documento describe los endpoints de la API para la funcionalidad de autenti
 
 ### Verificar código de respaldo
 
-**Endpoint:** `POST /api/2fa/verificar/respaldo`
-
-**Autenticación:** Requiere token temporal (cookie `token2faTemporal`)
-
-**Request Body:**
-
-```json
-{
-  "codigo": "ABC-123-XYZ"
-}
-```
-
-**Descripción:** Verifica un código de respaldo.
-
-**Responses:**
-
-- **200 OK:**
-
-  ```json
-  {
-    "mensaje": "Verificación exitosa",
-    "usuario": {
-      "id": 1,
-      "nombre": "Usuario",
-      "correo": "usuario@example.com"
-    },
-    "codigosRestantes": 9
-  }
-  ```
-
-  _Cookies:_ `accessToken`, `refreshToken` (sesión completa)
-
-- **401 Unauthorized:**
-
-  ```json
-  {
-    "mensaje": "Código inválido o ya utilizado"
-  }
-  ```
-
-- **429 Too Many Requests:**
-  ```json
-  {
-    "mensaje": "Demasiados intentos fallidos. Inténtalo de nuevo más tarde."
-  }
-  ```
+No hay un endpoint propio para los códigos de respaldo: se verifican con
+`POST /api/auth/2fa/verificar` (ver arriba), enviando
+`{ "codigo": "ABC-123-XYZ", "metodo": "respaldo" }`. La respuesta es la misma
+que la de la verificación TOTP: `200 OK` con `usuario` y `avisoPendiente`, y
+las cookies de sesión. Cada código solo puede usarse una vez.
 
 ---
 
@@ -529,7 +545,7 @@ Este documento describe los endpoints de la API para la funcionalidad de autenti
 
 ### Generar códigos de respaldo
 
-**Endpoint:** `POST /api/2fa/respaldo/generar`
+**Endpoint:** `POST /api/usuarios/2fa/respaldo/generar`
 
 **Autenticación:** Requiere token de acceso válido
 
@@ -559,7 +575,7 @@ Este documento describe los endpoints de la API para la funcionalidad de autenti
 
 ### Listar información de códigos de respaldo
 
-**Endpoint:** `GET /api/2fa/respaldo`
+**Endpoint:** `GET /api/usuarios/2fa/respaldo`
 
 **Autenticación:** Requiere token de acceso válido
 
@@ -584,7 +600,7 @@ Este documento describe los endpoints de la API para la funcionalidad de autenti
 
 ### Listar dispositivos de confianza
 
-**Endpoint:** `GET /api/2fa/dispositivos`
+**Endpoint:** `GET /api/usuarios/2fa/dispositivos`
 
 **Autenticación:** Requiere token de acceso válido
 
@@ -613,7 +629,7 @@ Este documento describe los endpoints de la API para la funcionalidad de autenti
 
 ### Confiar en este dispositivo
 
-**Endpoint:** `POST /api/2fa/dispositivos/confiar`
+**Endpoint:** `POST /api/usuarios/2fa/dispositivos/confiar`
 
 **Autenticación:** Requiere token de acceso válido
 
@@ -645,7 +661,7 @@ Este documento describe los endpoints de la API para la funcionalidad de autenti
 
 ### Revocar dispositivo de confianza
 
-**Endpoint:** `POST /api/2fa/dispositivos/revocar`
+**Endpoint:** `POST /api/usuarios/2fa/dispositivos/revocar`
 
 **Autenticación:** Requiere token de acceso válido
 
@@ -680,7 +696,7 @@ Este documento describe los endpoints de la API para la funcionalidad de autenti
 
 ### Revocar todos los dispositivos
 
-**Endpoint:** `POST /api/2fa/dispositivos/revocar-todos`
+**Endpoint:** `POST /api/usuarios/2fa/dispositivos/revocar-todos`
 
 **Autenticación:** Requiere token de acceso válido
 
@@ -716,61 +732,66 @@ Este documento describe los endpoints de la API para la funcionalidad de autenti
 
 ## Recuperación de 2FA
 
-### Solicitar recuperación de 2FA
+Cuando la persona perdió el acceso a todos sus métodos de 2FA, la
+recuperación vive bajo `/api/recuperacion` y usa el token temporal del inicio
+de sesión (cookie `token2faTemporal`): se llega ahí después de que el login
+devuelva 202. Los endpoints `POST /api/2fa/recuperar/solicitar` y
+`POST /api/2fa/recuperar/verificar` no existen.
 
-**Endpoint:** `POST /api/2fa/recuperar/solicitar`
+### Ver estado de la recuperación
 
-**Descripción:** Inicia el proceso de recuperación cuando el usuario ha perdido acceso a todos sus métodos de 2FA. Envía un enlace de recuperación por correo.
+**Endpoint:** `GET /api/recuperacion/estado`
 
-**Request Body:**
+**Autenticación:** Requiere token temporal (cookie `token2faTemporal`). Sin
+token, responde `null`.
 
-```json
-{
-  "correo": "usuario@example.com"
-}
-```
+### Solicitar recuperación
 
-**Responses:**
+**Endpoint:** `POST /api/recuperacion/solicitar`
 
-- **200 OK:**
-  ```json
-  {
-    "mensaje": "Si el correo está registrado, se enviará un enlace de recuperación"
-  }
-  ```
+**Autenticación:** Requiere token temporal (cookie `token2faTemporal`).
 
----
-
-### Verificar token de recuperación
-
-**Endpoint:** `POST /api/2fa/recuperar/verificar`
-
-**Descripción:** Verifica el token de recuperación recibido por correo y desactiva temporalmente el 2FA para permitir el acceso.
-
-**Request Body:**
-
-```json
-{
-  "token": "token-de-recuperacion"
-}
-```
+**Descripción:** Registra la solicitud y envía el enlace de recuperación por
+correo. Consume el token temporal, así que después hay que iniciar sesión de
+nuevo.
 
 **Responses:**
 
 - **200 OK:**
-
   ```json
   {
-    "mensaje": "Token válido. El 2FA ha sido desactivado temporalmente. Inicia sesión nuevamente.",
-    "2faTemporalDesactivado": true,
-    "expiraEn": "2024-11-01T12:00:00Z"
+    "mensaje": "Solicitud registrada. Revisa tu bandeja de entrada en unos minutos."
   }
   ```
 
-- **400 Bad Request:**
+### Enviar enlace y confirmar
+
+**Endpoints:** `POST /api/recuperacion/enviar-enlace` y
+`POST /api/recuperacion/confirmar`
+
+**Autenticación:** token temporal (cookie `token2faTemporal`).
+
+**Descripción:** `enviar-enlace` reenvía el enlace de recuperación al correo
+y `confirmar` lo valida con el token recibido por correo para desactivar el
+2FA temporalmente y permitir el acceso.
+
+### Cancelar la recuperación
+
+**Endpoint:** `POST /api/recuperacion/cancelar`
+
+**Autenticación:** token temporal (cookie `token2faTemporal`).
+
+También se puede cancelar desde el perfil, con la sesión iniciada:
+
+**Endpoint:** `POST /api/usuarios/2fa/recuperar/cancelar`
+
+**Responses:**
+
+- **200 OK:**
+
   ```json
   {
-    "mensaje": "Token inválido o expirado"
+    "mensaje": "Has cancelado la recuperación desde tu perfil."
   }
   ```
 
@@ -810,7 +831,7 @@ Todos los errores siguen este formato:
 
 ## Consideraciones de Seguridad
 
-1. **Tokenes temporales:** Los tokens temporales (`token2faTemporal`) tienen una vida útil limitada (15 minutos por defecto).
+1. **Tokenes temporales:** Los tokens temporales (`token2faTemporal`) tienen una vida útil limitada (15 minutos con los valores de `.env.example`; 5 minutos si no se define `TOKEN_2FA_TEMPORAL_MINUTOS`).
 
 2. **Códigos OTP:** Los códigos OTP por correo expiran en **3 minutos**.
 
@@ -833,6 +854,7 @@ Todos los errores siguen este formato:
 TOTP_ENCRYPTION_KEY=tuaClaveDe32BytesAqui
 
 # Duracion del token temporal (minutos)
+# 15 es el valor de .env.example; el código usa 5 si la variable no está definida
 TOKEN_2FA_TEMPORAL_MINUTOS=15
 
 # Duracion de los codigos OTP por correo (minutos)
@@ -853,9 +875,10 @@ MAX_INTENTOS_2FA=5
    ↓ (202 Accepted - requiere2fa: true)
 2. Cliente muestra opcions de 2FA (TOTP, Correo, Codigo de respaldo)
    ↓ (Usuario selecciona metodo)
-3. POST /api/2fa/solicitar/correo (opcional, si elige correo)
-   ↓ O POST /api/2fa/verificar/totp
-   ↓ O POST /api/2fa/verificar/respaldo
+3. POST /api/auth/2fa/solicitar-correo (opcional, si elige correo)
+   ↓ O POST /api/auth/2fa/verificar {codigo, metodo: "totp"}
+   ↓ O POST /api/auth/2fa/verificar {codigo, metodo: "respaldo"}
+   ↓ O POST /api/auth/2fa/verificar-correo {codigo} (tras solicitar el código)
    ↓ (200 OK con tokens de sesion)
 4. Redirigir a dashboard
 ```
@@ -863,13 +886,13 @@ MAX_INTENTOS_2FA=5
 ### Flujo de configuración inicial:
 
 ```
-1. GET /api/2fa/estado
+1. GET /api/usuarios/2fa/estado
    ↓ (200 OK - 2FA no configurado)
-2. POST /api/2fa/totp/iniciar
+2. POST /api/usuarios/2fa/totp/iniciar
    ↓ (200 OK con secreto y QR)
 3. Usuario escanea QR con Google Authenticator
-4. POST /api/2fa/totp/confirmar (con codigo de la app)
+4. POST /api/usuarios/2fa/totp/confirmar (con codigo de la app)
    ↓ (200 OK - TOTP activado)
-5. POST /api/2fa/habilitar
+5. POST /api/usuarios/2fa/habilitar
    ↓ (200 OK - 2FA habilitado globalmente)
 ```

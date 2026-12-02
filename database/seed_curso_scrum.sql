@@ -12,8 +12,22 @@ SET client_encoding = 'UTF8';
 -- SEED: LECCIONES TEÓRICAS Y LECCIÓN FANTASMA 999 PARA EVALUACIÓN FINAL
 
 -- Inserción de lecciones estándar (1 a 4)
-INSERT INTO curso_lecciones (orden, titulo, contenido, seccion) VALUES
-(1, '1. Introducción a Scrum y Teoría Empírica',
+-- Comprobación previa: si ya hay lecciones con orden 1-4 y otro id, el upsert fallaría
+-- con un error poco claro. Mejor detenerse aquí con un mensaje explícito.
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM curso_lecciones
+    WHERE orden IN (1, 2, 3, 4) AND id NOT IN (1, 2, 3, 4)
+  ) THEN
+    RAISE EXCEPTION 'Conflicto en curso_lecciones: existen filas con orden 1-4 y id distinto de 1-4. Revisa la tabla antes de sembrar.';
+  END IF;
+END $$;
+
+-- Inserción de lecciones estándar (1 a 4) con id explícito
+
+INSERT INTO curso_lecciones (id, orden, titulo, contenido, seccion) VALUES
+(1, 1, '1. Introducción a Scrum y Teoría Empírica',
 '<h3>¿Qué es Scrum?</h3>
 <p>Scrum es un marco de trabajo (framework) ligero que ayuda a las personas, equipos y organizaciones a generar valor a través de soluciones adaptativas para problemas complejos.</p>
 <h3>El Empirismo y Lean</h3>
@@ -28,7 +42,7 @@ INSERT INTO curso_lecciones (orden, titulo, contenido, seccion) VALUES
 <p>El uso con éxito de Scrum depende de que las personas vivan cinco valores fundamentales: <strong>Compromiso, Foco, Apertura, Respeto y Coraje</strong>.</p>',
 'Introducción'),
 
-(2, '2. El Equipo Scrum (Scrum Team)',
+(2, 2, '2. El Equipo Scrum (Scrum Team)',
 '<h3>Estructura del Equipo</h3>
 <p>El modelo fundamental consiste en un equipo pequeño (típicamente 10 personas o menos) que consta de un <strong>Scrum Master</strong>, un <strong>Product Owner</strong> y <strong>Developers</strong>. Es una unidad cohesionada de profesionales enfocados en un objetivo a la vez: el Objetivo del Producto.</p>
 <h3>Roles y Responsabilidades</h3>
@@ -39,7 +53,7 @@ INSERT INTO curso_lecciones (orden, titulo, contenido, seccion) VALUES
 </ul>',
 'Roles'),
 
-(3, '3. Eventos de Scrum y la Cadencia del Sprint',
+(3, 3, '3. Eventos de Scrum y la Cadencia del Sprint',
 '<h3>El Sprint (Contenedor de Eventos)</h3>
 <p>Los Sprints son el corazón de Scrum; eventos de duración fija de <strong>un mes o menos</strong> para crear consistencia. Un nuevo Sprint inicia inmediatamente al concluir el anterior.</p>
 <h3>Eventos Formales dentro del Sprint</h3>
@@ -51,7 +65,7 @@ INSERT INTO curso_lecciones (orden, titulo, contenido, seccion) VALUES
 </ul>',
 'Planificación'),
 
-(4, '4. Artefactos de Scrum y sus Compromisos',
+(4, 4, '4. Artefactos de Scrum y sus Compromisos',
 '<h3>Artefactos y Transparencia</h3>
 <p>Los artefactos representan trabajo o valor y están diseñados para maximizar la transparencia. Cada artefacto contiene un <strong>compromiso</strong> explícito:</p>
 <ul>
@@ -63,13 +77,17 @@ INSERT INTO curso_lecciones (orden, titulo, contenido, seccion) VALUES
     <br><em>Compromiso asociado:</em> <strong>Definición de Terminado (Definition of Done - DoD)</strong>.</li>
 </ul>',
 'Ejecución')
-ON CONFLICT (orden) DO UPDATE 
-SET titulo = EXCLUDED.titulo, contenido = EXCLUDED.contenido, seccion = EXCLUDED.seccion;
+ON CONFLICT (id) DO UPDATE
+SET orden = EXCLUDED.orden, titulo = EXCLUDED.titulo, contenido = EXCLUDED.contenido, seccion = EXCLUDED.seccion;
 
 -- Inserción explícita de la Lección 999 para satisfacer la Foreign Key del Quiz Final Integrador
 INSERT INTO curso_lecciones (id, orden, titulo, contenido, seccion)
 VALUES (999, 999, 'Quiz Final Integrador', 'Evaluación final para la obtención de certificado', 'Evaluación')
-ON CONFLICT (id) DO NOTHING;
+ON CONFLICT (id) DO UPDATE
+SET orden = EXCLUDED.orden, titulo = EXCLUDED.titulo, contenido = EXCLUDED.contenido, seccion = EXCLUDED.seccion;
+
+-- Ajustar la secuencia: tras insertar ids explícitos, el siguiente SERIAL no debe chocar.
+SELECT setval(pg_get_serial_sequence('curso_lecciones', 'id'), (SELECT MAX(id) FROM curso_lecciones));
 
 -- LIMPIEZA Y SEED: QUIZZES MODULARES (4 Preguntas por Lección)
 DELETE FROM curso_quizzes;
@@ -129,3 +147,7 @@ BEGIN
     END IF;
   END LOOP;
 END $$;
+
+-- Verificación esperada: 5 lecciones (1-4 y 999) y 16 quizzes (4 por lección).
+-- SELECT COUNT(*) FROM curso_lecciones;  -- 5
+-- SELECT COUNT(*) FROM curso_quizzes;    -- 16

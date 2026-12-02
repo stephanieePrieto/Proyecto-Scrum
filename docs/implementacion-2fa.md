@@ -34,7 +34,7 @@ Este documento describe la implementación de autenticación en dos pasos (2FA) 
 
 ### Base de Datos
 
-Se crearon las siguientes tablas (ver `database/migraciones/autenticacion_2fa.sql`):
+Se crearon las siguientes tablas (ver `database/migraciones/aplicar/autenticacion_2fa.sql`):
 
 #### 1. `autenticacion_2fa`
 
@@ -91,15 +91,22 @@ Contador de intentos de verificación 2FA por usuario (tabla usada por la aplica
 
 ```text
 src/modulos/auth/
-├── auth.controller.js    # Modificado: login, logout, renovarToken
-├── auth.service.js       # Modificado: autenticarUsuario, funciones de sesión
-├── auth.routes.js        # Modificado: rutas existentes
-└── 2fa/
-    ├── 2fa.controller.js  # Controladores específicos de 2FA
-    ├── 2fa.service.js     # Lógica de negocio de 2FA
-    ├── 2fa.routes.js      # Rutas de 2FA
-    └── 2fa.utils.js       # Utilidades (TOTP, cifrado, etc.)
+├── auth.controller.js    # login, logout, verificar2FA, solicitar/verificar OTP por correo
+├── auth.service.js       # autenticarUsuario, tokens temporales, TOTP (crypto),
+│                         # cifrado AES-256-GCM, códigos de respaldo, intentos
+├── auth.routes.js        # rutas existentes + /2fa/verificar, /2fa/solicitar-correo,
+│                         # /2fa/verificar-correo (montadas en /api/auth)
+src/modulos/usuarios/
+└── usuarios.routes.js    # configuración: /2fa/estado, /2fa/totp/*, /2fa/correo/*,
+                          # /2fa/habilitar, /2fa/respaldo/*, /2fa/dispositivos/*,
+                          # /2fa/recuperar/cancelar (montadas en /api/usuarios)
+src/modulos/recuperacion/ # recuperación del acceso 2FA: estado, solicitar,
+                          # enviar-enlace, confirmar, cancelar
+                          # (montadas en /api/recuperacion)
 ```
+
+No existe un `src/modulos/auth/2fa/` con servicio, controlador, rutas y
+utilidades propios: la lógica vive en los archivos de arriba.
 
 #### Modificaciones a archivos existentes
 
@@ -122,15 +129,12 @@ src/modulos/auth/
 #### Nuevos archivos
 
 ```text
-public/js/pages/
-├── login-2fa.js          # Lógica de verificación 2FA en login
-
-public/pages/
-├── login-2fa.html        # Pantalla de verificación 2FA (o integrado en login.html)
-
 public/css/componentes/
 ├── 2fa.css               # Estilos específicos de 2FA
 ```
+
+La verificación durante el login está integrada en `login.html` y
+`login.js` (no hay una página `login-2fa.html` ni un `login-2fa.js`).
 
 #### Modificaciones a archivos existentes
 
@@ -168,6 +172,7 @@ Añadir al archivo `.env`:
 TOTP_ENCRYPTION_KEY=
 
 # Duracion del token temporal de 2FA (minutos)
+# 5 es el valor por defecto del código; .env.example pone 15
 TOKEN_2FA_TEMPORAL_MINUTOS=5
 
 # Duracion de codigos OTP por correo (minutos)
@@ -183,10 +188,12 @@ Actualizar `.env.example` con estos mismos valores (con valores de ejemplo).
 
 ## Dependencias
 
-No se requieren nuevas dependencias. Se utilizarán:
+No se añadió ninguna librería TOTP: la verificación usa `crypto` de Node
+(HMAC-SHA1 según RFC 6238) y `qrcode` genera el QR. `otplib` figura en
+`package.json` pero no se importa en el código. Se reutilizan:
 
-- `bcryptjs` (ya existe): Para hashing de códigos de respaldo
-- `crypto` (Node.js nativo): Para generación de secretos TOTP y cifrado AES
+- `bcryptjs` (ya existe): Para hashing de contraseñas
+- `crypto` (Node.js nativo): Para generación y verificación de códigos TOTP y cifrado AES
 - `nodemailer` (ya existe): Para envío de códigos por correo
 - `jsonwebtoken` (ya existe): Para generación de tokens temporales
 
@@ -194,7 +201,7 @@ No se requieren nuevas dependencias. Se utilizarán:
 
 ## Implementación de TOTP
 
-Para la generación y verificación de códigos TOTP, se implementará una función basada en el estándar RFC 6238:
+La generación y verificación de códigos TOTP usa una función propia basada en el estándar RFC 6238 (HMAC-SHA1 con `crypto` de Node; no se usa `otplib`):
 
 ### Algoritmo TOTP
 
@@ -269,15 +276,17 @@ function descifrar(textoCifrado, clave) {
           │                       │                       │
           │  202 Accepted         │                       │
           │  {requiere2fa: true,  │                       │
-          │   tokenTemporal}      │                       │
+          │   metodos, usuario}   │                       │
+          │  (token temporal en   │                       │
+          │   cookie)             │                       │
           │<──────────────────────│                       │
           │                       │                       │
           │  Mostrar opciones     │                       │
           │  (TOTP/Correo/Respaldo)│                       │
           │                       │                       │
-          │  POST /api/2fa/       │                       │
-          │  verificar/totp       │                       │
-          │  {codigo: "123456"}   │                       │
+          │  POST /api/auth/2fa/  │                       │
+          │  verificar            │                       │
+          │  {codigo, metodo}     │                       │
           │──────────────────────>│                       │
           │                       │  Verificar código     │
           │                       │  con secreto TOTP     │
@@ -302,8 +311,8 @@ function descifrar(textoCifrado, clave) {
 │   Cliente       │     │   Servidor       │     │   Base de        │
 └─────────┬───────┘     └─────────┬───────┘     └─────────┬───────┘
           │                       │                       │
-          │  GET /api/2fa/totp/    │                       │
-          │  iniciar              │                       │
+          │  GET /api/usuarios/   │                       │
+          │  2fa/totp/iniciar     │                       │
           │──────────────────────>│                       │
           │                       │  Generar secreto TOTP │
           │                       │  Guardar cifrado      │
@@ -316,8 +325,8 @@ function descifrar(textoCifrado, clave) {
           │  Mostrar QR           │                       │
           │  al usuario           │                       │
           │                       │                       │
-          │  POST /api/2fa/totp/   │                       │
-          │  confirmar            │                       │
+          │  POST /api/usuarios/  │                       │
+          │  2fa/totp/confirmar   │                       │
           │  {codigo: "123456"}   │                       │
           │──────────────────────>│                       │
           │                       │  Verificar código     │
@@ -333,42 +342,20 @@ function descifrar(textoCifrado, clave) {
 
 ## Flujo de Recuperación de 2FA
 
-```text
-┌─────────────────┐     ┌─────────────────┐     ┌─────────────────┐
-│   Cliente       │     │   Servidor       │     │   Base de        │
-└─────────┬───────┘     └─────────┬───────┘     └─────────┬───────┘
-          │                       │                       │
-          │  POST /api/2fa/        │                       │
-          │  recuperar/solicitar   │                       │
-          │  {correo}              │                       │
-          │──────────────────────>│                       │
-          │                       │  Generar token        │
-          │                       │  Enviar por correo    │
-          │                       │──────────────────────>│
-          │                       │                       │
-          │  200 OK                │                       │
-          │<──────────────────────│                       │
-          │                       │                       │
-          │  Usuario hace clic    │                       │
-          │  en enlace del correo │                       │
-          │                       │                       │
-          │  POST /api/2fa/        │                       │
-          │  recuperar/verificar   │                       │
-          │  {token}              │                       │
-          │──────────────────────>│                       │
-          │                       │  Verificar token      │
-          │                       │  Desactivar 2FA       │
-          │                       │  temporalmente        │
-          │                       │──────────────────────>│
-          │                       │                       │
-          │  200 OK                │                       │
-          │<──────────────────────│                       │
-          │                       │                       │
-          │  Redirigir a login    │                       │
-          ▼                       ▼                       ▼
-```
+1. El login devuelve 202 (2FA requerido) y deja el token temporal en la
+   cookie `token2faTemporal`.
+2. `POST /api/recuperacion/solicitar` (con el token temporal) registra la
+   solicitud, envía el enlace de recuperación por correo y consume el token
+   temporal.
+3. La persona abre el enlace del correo.
+4. `POST /api/recuperacion/confirmar` (con el token del enlace) lo valida y
+   desactiva el 2FA temporalmente para permitir el acceso.
+5. También se puede cancelar: `POST /api/recuperacion/cancelar` (con el token
+   temporal) o `POST /api/usuarios/2fa/recuperar/cancelar` (desde el perfil,
+   con la sesión iniciada).
 
----
+No existen endpoints `POST /api/2fa/recuperar/solicitar` ni
+`POST /api/2fa/recuperar/verificar`.
 
 ## Manejo de Dispositivos de Confianza
 
@@ -477,7 +464,7 @@ Para implementar la base de datos correctamente:
 1. **Ejecuta la migración como scrumflow_admin:**
 
    ```bash
-   psql -U postgres -d scrumflow -v ON_ERROR_STOP=1 -c "SET ROLE scrumflow_admin" -f "./database/migraciones/autenticacion_2fa.sql"
+   psql -U postgres -d scrumflow -v ON_ERROR_STOP=1 -c "SET ROLE scrumflow_admin" -f "./database/migraciones/aplicar/autenticacion_2fa.sql"
    ```
 
 2. **Otorga permisos a scrumflow_app:**
@@ -555,34 +542,33 @@ Para implementar la base de datos correctamente:
 
 ### Nuevos Archivos
 
-| Ruta                                                  | Descripción                                |
-| ----------------------------------------------------- | ------------------------------------------ |
-| `database/migraciones/autenticacion_2fa.sql`          | Migración de base de datos                 |
-| `database/migraciones/autenticacion_2fa_revertir.sql` | Script de reversión                        |
-| `database/permisos_2fa.sql`                           | Permisos de scrumflow_app sobre tablas 2FA |
-| `database/permisos_2fa_revertir.sql`                  | Reversión de permisos 2FA                  |
-| `src/modulos/auth/2fa/2fa.service.js`                 | Servicio de lógica de 2FA                  |
-| `src/modulos/auth/2fa/2fa.controller.js`              | Controladores de 2FA                       |
-| `src/modulos/auth/2fa/2fa.routes.js`                  | Rutas de 2FA                               |
-| `src/modulos/auth/2fa/2fa.utils.js`                   | Utilidades (TOTP, cifrado)                 |
-| `public/js/pages/login-2fa.js`                        | Lógica frontend de verificación            |
-| `public/css/componentes/2fa.css`                      | Estilos de 2FA                             |
+| Ruta                                                           | Descripción                                |
+| -------------------------------------------------------------- | ------------------------------------------ |
+| `database/migraciones/aplicar/autenticacion_2fa.sql`           | Migración de base de datos                 |
+| `database/migraciones/revertir/autenticacion_2fa_revertir.sql` | Script de reversión                        |
+| `database/permisos_2fa.sql`                                    | Permisos de scrumflow_app sobre tablas 2FA |
+| `database/permisos_2fa_revertir.sql`                           | Reversión de permisos 2FA                  |
+| `src/modulos/recuperacion/recuperacion.service.js`             | Lógica de recuperación del acceso 2FA      |
+| `src/modulos/recuperacion/recuperacion.controller.js`          | Controladores de recuperación              |
+| `src/modulos/recuperacion/recuperacion.routes.js`              | Rutas `/api/recuperacion/*`                |
+| `public/css/componentes/2fa.css`                               | Estilos de 2FA                             |
 
 ### Archivos a Modificar
 
-| Ruta                                      | Modificaciones                                           |
-| ----------------------------------------- | -------------------------------------------------------- |
-| `src/modulos/auth/auth.controller.js`     | Manejar respuesta 202 con token temporal                 |
-| `src/modulos/auth/auth.service.js`        | Generar tokens temporales, verificar 2FA                 |
-| `src/config/env.js`                       | Añadir variables de entorno para 2FA                     |
-| `src/middlewares/autenticar.js`           | Manejar tokens temporales                                |
-| `src/modulos/usuarios/usuarios.routes.js` | Endpoints de configuración 2FA                           |
-| `public/pages/login.html`                 | Añadir interfaz de verificación 2FA                      |
-| `public/js/pages/login.js`                | Manejar flujo de 2FA                                     |
-| `public/pages/perfil.html`                | Diseño completo con barra lateral y sección de Seguridad |
-| `public/js/pages/perfil.js`               | Lógica completa de perfil y configuración 2FA            |
-| `.env.example`                            | Añadir variables de entorno                              |
-| `.env`                                    | Configurar TOTP_ENCRYPTION_KEY                           |
+| Ruta                                      | Modificaciones                                                                                 |
+| ----------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `src/modulos/auth/auth.controller.js`     | Manejar respuesta 202 con token temporal                                                       |
+| `src/modulos/auth/auth.service.js`        | Generar tokens temporales, verificar 2FA                                                       |
+| `src/modulos/auth/auth.routes.js`         | Rutas de verificación 2FA (`/2fa/verificar`, `/2fa/solicitar-correo`, `/2fa/verificar-correo`) |
+| `src/config/env.js`                       | Añadir variables de entorno para 2FA                                                           |
+| `src/middlewares/autenticar.js`           | Manejar tokens temporales                                                                      |
+| `src/modulos/usuarios/usuarios.routes.js` | Endpoints de configuración 2FA                                                                 |
+| `public/pages/login.html`                 | Añadir interfaz de verificación 2FA                                                            |
+| `public/js/pages/login.js`                | Manejar flujo de 2FA                                                                           |
+| `public/pages/perfil.html`                | Diseño completo con barra lateral y sección de Seguridad                                       |
+| `public/js/pages/perfil.js`               | Lógica completa de perfil y configuración 2FA                                                  |
+| `.env.example`                            | Añadir variables de entorno                                                                    |
+| `.env`                                    | Configurar TOTP_ENCRYPTION_KEY                                                                 |
 
 ---
 
@@ -598,10 +584,10 @@ Para implementar la base de datos correctamente:
 
 ### Etapa 2: Backend (ENTREGADO)
 
-- [x] Crear servicio de 2FA
-- [x] Crear controladores de 2FA
-- [x] Crear rutas de 2FA
-- [x] Crear utilidades (TOTP, cifrado)
+- [x] Lógica de 2FA en `auth.service.js` (TOTP con `crypto`, cifrado, códigos de respaldo, intentos)
+- [x] Verificación en `auth.controller.js` y rutas en `auth.routes.js`
+- [x] Configuración en `usuarios.routes.js`
+- [x] Recuperación en `src/modulos/recuperacion/`
 - [x] Modificar archivos existentes de auth
 - [x] Añadir variables de entorno
 
